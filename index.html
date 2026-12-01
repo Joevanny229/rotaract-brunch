@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Brunch Rotaract – Tirage des couleurs</title>
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <header class="header">
+    <div class="logo">ROTARACT</div>
+    <p>Club Rotaract de Cotonou Haie-Vive</p>
+    <button type="button" id="theme-toggle" class="theme-toggle"
+      aria-label="Changer de thème">🌙</button>
+  </header>
+
+  <main class="container">
+    <section class="intro">
+      <div class="brand-mark hero">
+        <img src="banniere.png" width="1080" height="1080"
+          alt="Bannière du Club Rotaract de Cotonou Haie-Vive">
+      </div>
+      <p class="eyebrow">8 DÉCEMBRE 2026</p>
+      <h1>Brunch du 1er anniversaire</h1>
+      <p class="subtitle">
+        Une célébration, trois couleurs, une seule expérience à partager.
+      </p>
+    </section>
+
+    <section class="draw-card">
+
+      <div class="tabs" role="tablist" aria-label="Type de participation">
+        <button type="button" id="tab-participant" class="tab active"
+          role="tab" aria-selected="true">Participant</button>
+        <button type="button" id="tab-guest" class="tab"
+          role="tab" aria-selected="false">Invité</button>
+      </div>
+
+      <!-- PARTICIPANT, étape 1 : saisie du code -->
+      <div id="step-code">
+        <h2>Découvre ton équipe !</h2>
+        <p class="description">
+          Utilise le code personnel que l'organisateur t'a transmis
+          pour participer au tirage.
+        </p>
+
+        <form id="code-form">
+          <label for="code">Code personnel</label>
+          <input
+            type="text"
+            id="code"
+            placeholder="Colle ici ton code personnel"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            required
+          >
+          <button type="submit" id="code-button">Continuer</button>
+        </form>
+      </div>
+
+      <!-- PARTICIPANT, étape 2 : confirmation d'identité -->
+      <div id="step-confirm" hidden>
+        <h2 id="greeting"></h2>
+        <p class="description">
+          Confirme que c'est bien toi avant de lancer le tirage.
+          Il ne peut être effectué qu'une seule fois.
+        </p>
+
+        <div class="confirm-actions">
+          <button type="button" id="confirm-button">Oui, c'est moi</button>
+          <button type="button" id="cancel-button" class="secondary-button">
+            Ce n'est pas moi
+          </button>
+        </div>
+      </div>
+
+      <!-- INVITÉ, étape 1 : code d'accès -->
+      <div id="step-g-access" hidden>
+        <h2>Bienvenue parmi nous !</h2>
+        <p class="description">
+          Saisis le code d'accès que les organisateurs t'ont communiqué
+          pour participer au tirage des invités.
+        </p>
+
+        <form id="guest-access-form">
+          <label for="access-code">Code d'accès</label>
+          <input
+            type="text"
+            id="access-code"
+            placeholder="Ex. : ABCDE-FGHJK"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            required
+          >
+          <button type="submit" id="access-button">Continuer</button>
+        </form>
+      </div>
+
+      <!-- INVITÉ, étape 2 : nom et tirage -->
+      <div id="step-g-name" hidden>
+        <h2>Découvre ton équipe !</h2>
+        <p class="description">
+          Écris ton nom et ton prénom. Ton tirage est définitif :
+          vérifie bien ton orthographe avant de continuer.
+        </p>
+
+        <form id="guest-name-form">
+          <label for="guest-name">Nom et prénoms</label>
+          <input
+            type="text"
+            id="guest-name"
+            placeholder="Ex. : Jean Dupont"
+            autocomplete="name"
+            maxlength="120"
+            required
+          >
+          <button type="submit" id="guest-draw-button">
+            Tirer ma couleur
+          </button>
+        </form>
+      </div>
+
+      <!-- LA ROUE (commune aux deux parcours) -->
+      <div id="step-wheel" hidden>
+        <div class="wheel-wrap">
+          <div class="wheel-pointer"></div>
+          <svg id="wheel" class="wheel" viewBox="-100 -100 200 200"
+            role="img" aria-label="Roue des trois couleurs"></svg>
+        </div>
+        <p class="wheel-caption">La roue tourne...</p>
+      </div>
+
+      <!-- RÉSULTAT -->
+      <div id="draw-result" class="draw-result" hidden
+        aria-live="polite"></div>
+
+      <p id="message" class="draw-message" aria-live="polite"></p>
+
+      <p class="notice">
+        Le tirage devient accessible lorsque l'organisateur
+        l'a ouvert.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    Club Rotaract de Cotonou Haie-Vive · 2026
+  </footer>
+
+  <script type="module">
+    import { supabase } from './supabase.js';
+
+    const $ = (id) => document.getElementById(id);
+
+    const CODE_PATTERN = /^[a-f0-9]{64}$/;
+    const ACCESS_PATTERN = /^[A-HJ-NP-Z2-9]{10}$/;
+    const COLORS = ['Blanc', 'Rose', 'Bleu'];
+    const FILLS = { Blanc: '#ffffff', Rose: '#f48fb1', Bleu: '#4f9de8' };
+    const TOTAL = 19;
+    const SLICE = 360 / TOTAL;
+    const STEPS = ['code', 'confirm', 'wheel', 'g-access', 'g-name'];
+
+    // Roue de 19 parts : 7 blanches, 6 roses, 6 bleues, en alternance.
+    // Elle est purement visuelle : la couleur vient toujours du serveur.
+    const SEGMENTS = Array.from({ length: TOTAL }, (_, i) => COLORS[i % 3]);
+
+    const REDUCED = window.matchMedia(
+      '(prefers-reduced-motion: reduce)'
+    ).matches;
+    const SPIN_MS = REDUCED ? 300 : 5200;
+
+    let mode = 'participant';
+    let currentCode = '';
+    let guestAccess = '';
+    let busy = false;
+
+    // ---------- Roue ----------
+
+    function point(angle, radius) {
+      const rad = (angle * Math.PI) / 180;
+      return [radius * Math.sin(rad), -radius * Math.cos(rad)];
+    }
+
+    function buildWheel() {
+      const svg = $('wheel');
+      const NS = 'http://www.w3.org/2000/svg';
+
+      SEGMENTS.forEach((color, i) => {
+        const [x0, y0] = point(i * SLICE, 96);
+        const [x1, y1] = point((i + 1) * SLICE, 96);
+
+        const path = document.createElementNS(NS, 'path');
+        path.setAttribute(
+          'd',
+          `M0 0 L${x0.toFixed(3)} ${y0.toFixed(3)} ` +
+          `A96 96 0 0 1 ${x1.toFixed(3)} ${y1.toFixed(3)} Z`
+        );
+        path.setAttribute('fill', FILLS[color]);
+        path.setAttribute('stroke', '#a50e52');
+        path.setAttribute('stroke-width', '0.8');
+        svg.appendChild(path);
+      });
+
+      const ring = document.createElementNS(NS, 'circle');
+      ring.setAttribute('r', '96');
+      ring.setAttribute('fill', 'none');
+      ring.setAttribute('stroke', '#a50e52');
+      ring.setAttribute('stroke-width', '3');
+      svg.appendChild(ring);
+
+      const hub = document.createElementNS(NS, 'circle');
+      hub.setAttribute('r', '9');
+      hub.setAttribute('fill', '#a50e52');
+      svg.appendChild(hub);
+    }
+
+    function spinTo(color) {
+      const options = SEGMENTS
+        .map((c, i) => (c === color ? i : -1))
+        .filter((i) => i >= 0);
+
+      if (!options.length) return Promise.resolve();
+
+      const index = options[Math.floor(Math.random() * options.length)];
+      const jitter = (Math.random() - 0.5) * SLICE * 0.6;
+      const center = (index + 0.5) * SLICE;
+      const rotation = 5 * 360 + (360 - center) + jitter;
+
+      const wheel = $('wheel');
+      wheel.style.transitionDuration = SPIN_MS + 'ms';
+      void wheel.getBoundingClientRect();
+      wheel.style.transform = `rotate(${rotation}deg)`;
+
+      return new Promise((resolve) => setTimeout(resolve, SPIN_MS + 150));
+    }
+
+    // ---------- Interface ----------
+
+    function showStep(name) {
+      for (const step of STEPS) {
+        $('step-' + step).hidden = step !== name;
+      }
+      $('draw-result').hidden = true;
+    }
+
+    function setMessage(text, type = '') {
+      const element = $('message');
+      element.textContent = text;
+      element.className = 'draw-message ' + type;
+    }
+
+    function showResult(color, fullName, alreadyDrawn) {
+      for (const step of STEPS) {
+        $('step-' + step).hidden = true;
+      }
+
+      const result = $('draw-result');
+      result.replaceChildren();
+
+      const title = document.createElement('h3');
+      title.textContent = alreadyDrawn
+        ? 'Tu as déjà effectué ton tirage'
+        : 'Félicitations !';
+
+      const message = document.createElement('p');
+      message.textContent = fullName
+        ? `${fullName}, tu fais partie de l'équipe :`
+        : "Tu fais partie de l'équipe :";
+
+      const name = document.createElement('div');
+      name.className = 'color-name';
+      name.dataset.color = color;
+      name.textContent = color;
+
+      result.append(title, message, name);
+      result.hidden = false;
+      setMessage('');
+    }
+
+    function setMode(next) {
+      if (busy) return;
+
+      mode = next;
+      currentCode = '';
+      guestAccess = '';
+
+      $('tab-participant').classList.toggle('active', next === 'participant');
+      $('tab-guest').classList.toggle('active', next === 'guest');
+      $('tab-participant').setAttribute(
+        'aria-selected', String(next === 'participant')
+      );
+      $('tab-guest').setAttribute(
+        'aria-selected', String(next === 'guest')
+      );
+
+      $('code').value = '';
+      $('access-code').value = '';
+      $('guest-name').value = '';
+
+      setMessage('');
+      showStep(next === 'participant' ? 'code' : 'g-access');
+    }
+
+    async function callServer(functionName, body) {
+      try {
+        const { data, error } = await supabase.functions.invoke(
+          functionName,
+          { body }
+        );
+
+        if (error || !data) {
+          return {
+            success: false,
+            message: 'Connexion impossible. Réessaie dans un instant.'
+          };
+        }
+
+        return data;
+      } catch (error) {
+        console.error(error);
+        return {
+          success: false,
+          message: 'Connexion impossible. Réessaie dans un instant.'
+        };
+      }
+    }
+
+    // ---------- Parcours participant ----------
+
+    function resetParticipant(message = '') {
+      currentCode = '';
+      $('code').value = '';
+      showStep('code');
+      setMessage(message, message ? 'error' : '');
+    }
+
+    async function identify(code) {
+      if (busy) return;
+      busy = true;
+
+      const button = $('code-button');
+      button.disabled = true;
+      button.textContent = 'Vérification...';
+      setMessage('');
+
+      try {
+        const data = await callServer('perform-draw', {
+          action: 'identify',
+          code
+        });
+
+        if (!data.success) {
+          setMessage(data.message || 'Code invalide.', 'error');
+          return;
+        }
+
+        if (data.already_drawn) {
+          showResult(data.color, data.full_name, true);
+          return;
+        }
+
+        currentCode = code;
+        $('greeting').textContent =
+          `Bonjour ${data.full_name}, c'est bien toi ?`;
+        showStep('confirm');
+
+      } finally {
+        busy = false;
+        button.disabled = false;
+        button.textContent = 'Continuer';
+      }
+    }
+
+    $('code-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+
+      const code = $('code').value.replace(/\s+/g, '').toLowerCase();
+
+      if (!CODE_PATTERN.test(code)) {
+        setMessage(
+          'Le code doit contenir 64 caractères. ' +
+          "Vérifie que tu l'as copié en entier.",
+          'error'
+        );
+        return;
+      }
+
+      identify(code);
+    });
+
+    $('cancel-button').addEventListener('click', () => {
+      if (busy) return;
+      resetParticipant();
+    });
+
+    $('confirm-button').addEventListener('click', async () => {
+      if (busy || !currentCode) return;
+      busy = true;
+
+      const confirmButton = $('confirm-button');
+      const cancelButton = $('cancel-button');
+      confirmButton.disabled = true;
+      cancelButton.disabled = true;
+      setMessage('');
+
+      try {
+        const data = await callServer('perform-draw', {
+          action: 'draw',
+          code: currentCode
+        });
+
+        if (!data.success) {
+          if (
+            data.reason === 'invalid_code' ||
+            data.reason === 'code_disabled'
+          ) {
+            resetParticipant(data.message || 'Code invalide.');
+          } else {
+            setMessage(data.message || 'Tirage impossible.', 'error');
+          }
+          return;
+        }
+
+        showStep('wheel');
+        await spinTo(data.color);
+        showResult(data.color, data.full_name, data.already_drawn === true);
+        currentCode = '';
+
+      } finally {
+        busy = false;
+        confirmButton.disabled = false;
+        cancelButton.disabled = false;
+      }
+    });
+
+    // ---------- Parcours invité ----------
+
+    function normalizeAccess(raw) {
+      return String(raw || '').toUpperCase().replace(/[\s-]+/g, '');
+    }
+
+    function resetGuest(message = '') {
+      guestAccess = '';
+      $('access-code').value = '';
+      showStep('g-access');
+      setMessage(message, message ? 'error' : '');
+    }
+
+    async function checkAccess(code) {
+      if (busy) return;
+      busy = true;
+
+      const button = $('access-button');
+      button.disabled = true;
+      button.textContent = 'Vérification...';
+      setMessage('');
+
+      try {
+        const data = await callServer('guest-draw', {
+          action: 'access',
+          access_code: code
+        });
+
+        if (!data.success) {
+          setMessage(data.message || "Code d'accès invalide.", 'error');
+          return;
+        }
+
+        if (!data.guest_open) {
+          setMessage(
+            "Ton code est valide, mais le tirage des invités n'est pas " +
+            'encore ouvert. Reviens un peu plus tard.'
+          );
+          return;
+        }
+
+        guestAccess = code;
+        showStep('g-name');
+        $('guest-name').focus();
+
+      } finally {
+        busy = false;
+        button.disabled = false;
+        button.textContent = 'Continuer';
+      }
+    }
+
+    $('guest-access-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+
+      const code = normalizeAccess($('access-code').value);
+
+      if (!ACCESS_PATTERN.test(code)) {
+        setMessage(
+          "Le code d'accès contient 10 caractères (lettres et chiffres). " +
+          'Vérifie ta saisie.',
+          'error'
+        );
+        return;
+      }
+
+      checkAccess(code);
+    });
+
+    $('guest-name-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (busy || !guestAccess) return;
+
+      const fullName = $('guest-name').value.replace(/\s+/g, ' ').trim();
+
+      if (fullName.length < 2) {
+        setMessage('Écris ton nom et ton prénom.', 'error');
+        return;
+      }
+
+      busy = true;
+
+      const button = $('guest-draw-button');
+      button.disabled = true;
+      setMessage('');
+
+      try {
+        const data = await callServer('guest-draw', {
+          action: 'draw',
+          access_code: guestAccess,
+          full_name: fullName
+        });
+
+        if (!data.success) {
+          if (
+            data.reason === 'invalid_access' ||
+            data.reason === 'too_many_attempts'
+          ) {
+            resetGuest(data.message || "Code d'accès invalide.");
+          } else {
+            setMessage(data.message || 'Tirage impossible.', 'error');
+          }
+          return;
+        }
+
+        showStep('wheel');
+        await spinTo(data.color);
+        showResult(data.color, data.full_name, data.already_drawn === true);
+        guestAccess = '';
+
+      } finally {
+        busy = false;
+        button.disabled = false;
+      }
+    });
+
+    // ---------- Onglets ----------
+
+    $('tab-participant').addEventListener('click', () => {
+      if (mode !== 'participant' || !$('draw-result').hidden) {
+        setMode('participant');
+      }
+    });
+
+    $('tab-guest').addEventListener('click', () => {
+      if (mode !== 'guest' || !$('draw-result').hidden) {
+        setMode('guest');
+      }
+    });
+
+    // ---------- Démarrage ----------
+
+    buildWheel();
+
+    // Lien personnel d'un participant :  …/index.html#<code de 64 caractères>
+    // Lien commun des invités :          …/index.html#i=<code d'accès>
+    // La partie après « # » n'est jamais envoyée au serveur du site,
+    // et elle est retirée de la barre d'adresse tout de suite.
+    const rawHash = (location.hash || '').replace(/^#/, '').trim();
+
+    if (rawHash) {
+      history.replaceState(null, '', location.pathname + location.search);
+
+      if (/^i=/i.test(rawHash)) {
+        setMode('guest');
+
+        const code = normalizeAccess(rawHash.slice(2));
+        $('access-code').value = code;
+
+        if (ACCESS_PATTERN.test(code)) {
+          checkAccess(code);
+        } else {
+          setMessage(
+            "Ce lien semble incomplet. Saisis ton code d'accès ci-dessus.",
+            'error'
+          );
+        }
+      } else {
+        const code = rawHash.replace(/^c=/i, '').toLowerCase();
+
+        if (CODE_PATTERN.test(code)) {
+          $('code').value = code;
+          identify(code);
+        } else {
+          setMessage(
+            'Ce lien semble incomplet. Colle ton code personnel ci-dessus.',
+            'error'
+          );
+        }
+      }
+    }
+  </script>
+</body>
+</html>
